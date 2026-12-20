@@ -123,7 +123,7 @@ export default function Home() {
             <div className="pt-8 md:pt-0">
                <Truck className="w-8 h-8 mx-auto mb-6 text-neutral-800 dark:text-neutral-300 stroke-[1.5]" />
               <h3 className="font-heading font-bold text-lg tracking-wide">Complimentary Shipping</h3>
-              <p className="text-neutral-500 mt-2 text-sm">On all orders over $100</p>
+              <p className="text-neutral-500 mt-2 text-sm">On all orders across LuxeMart</p>
             </div>
             <div className="pt-8 md:pt-0">
                <RefreshCcw className="w-8 h-8 mx-auto mb-6 text-neutral-800 dark:text-neutral-300 stroke-[1.5]" />

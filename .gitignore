@@ -29,6 +29,9 @@ Thumbs.db
 
 # Database
 *.sqlite3
+*.db
+*.db-wal
+*.db-shm
 
 # IDE
 .idea/

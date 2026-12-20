@@ -42,7 +42,7 @@ export default function ForgotPassword() {
             </div>
             <h1 className="text-2xl font-heading font-bold mb-2">Check Your Email</h1>
             <p className="text-neutral-500 mb-6">We've sent password reset instructions to <span className="font-medium text-neutral-700 dark:text-neutral-300">{email}</span></p>
-            <p className="text-sm text-neutral-500 mb-6">If you don't see the email, check your spam folder. The link will expire in 15 minutes.</p>
+            <p className="text-sm text-neutral-500 mb-6">If you don't see the email, check your spam folder. The link will expire in 1 hour.</p>
             <Link to="/login" className="btn btn-primary w-full">Back to Sign In</Link>
           </div>
         </motion.div>

@@ -30,7 +30,7 @@ export default function Login() {
       await loginWithGoogle()
       navigate('/')
     } catch (err) {
-      setError(err.response?.data?.detail || 'Google sign-in failed. Please try again.')
+      setError(err.response?.data?.detail || err.message || 'Google sign-in failed. Please try again.')
     } finally {
       setGoogleLoading(false)
     }

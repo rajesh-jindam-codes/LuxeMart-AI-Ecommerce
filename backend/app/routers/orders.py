@@ -3,13 +3,41 @@ from sqlalchemy.orm import Session
 from typing import List
 from datetime import datetime
 import uuid
+from app.core.config import settings
 from app.core.database import get_db
 from app.routers.auth import get_current_user
-from app.models.models import User, Product, CartItem, Order, OrderItem
+from app.models.models import User, Product, CartItem, Order, OrderItem, Coupon
 from app.schemas.schemas import OrderCreate, OrderResponse
 from app.core.email_service import send_order_confirmation, send_new_order_notification, send_order_status_update
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
+
+
+def _apply_coupon(db: Session, coupon_code: str, subtotal: float):
+    """Validate and apply a coupon code, returning (discount_amount, coupon_obj)."""
+    code = coupon_code.strip().upper()
+    if not code:
+        return 0.0, None
+    coupon = db.query(Coupon).filter(Coupon.code == code).first()
+    if not coupon:
+        raise HTTPException(status_code=404, detail="Invalid coupon code")
+    if not coupon.is_active:
+        raise HTTPException(status_code=400, detail="Coupon is no longer active")
+    now = datetime.utcnow()
+    if now < coupon.valid_from or now > coupon.valid_until:
+        raise HTTPException(status_code=400, detail="Coupon has expired")
+    if coupon.max_uses and coupon.used_count >= coupon.max_uses:
+        raise HTTPException(status_code=400, detail="Coupon usage limit reached")
+    if float(coupon.min_order_amount or 0) > subtotal:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Minimum order amount of Rs. {coupon.min_order_amount} required",
+        )
+    if coupon.discount_type == "percentage":
+        discount = subtotal * (float(coupon.discount_value) / 100.0)
+    else:
+        discount = float(coupon.discount_value)
+    return min(discount, subtotal), coupon
 
 
 @router.get("", response_model=List[OrderResponse])
@@ -28,27 +56,37 @@ def create_order(
     if not cart_items:
         raise HTTPException(status_code=400, detail="Cart is empty")
     
-    payment_method = order_data.payment_method
-    if payment_method == "cod":
-        payment_status = "pending"
-        order_status = "pending"
-    elif payment_method == "upi":
-        payment_status = "pending"
-        order_status = "pending"
-    elif payment_method == "card":
-        payment_status = "completed"
-        order_status = "processing"
-    else:
-        payment_status = "pending"
-        order_status = "pending"
-    
-    total_amount = 0
+    payment_method = order_data.payment_method.lower()
+    if payment_method not in ("cod", "upi", "card"):
+        raise HTTPException(status_code=400, detail="Invalid payment method")
+
+    # All orders start pending until payment is verified (card/UPI) or delivered (COD)
+    payment_status = "pending"
+    order_status = "pending"
+
+    # Pre-validate stock before creating the order
+    subtotal = 0.0
+    for item in cart_items:
+        product = item.product
+        if not product or product.stock < item.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock for {product.name if product else 'product'}",
+            )
+        subtotal += float(product.price) * item.quantity
+
+    discount = 0.0
+    coupon = None
+    if order_data.coupon_code:
+        discount, coupon = _apply_coupon(db, order_data.coupon_code, subtotal)
+
+    total_amount = round(max(0.0, subtotal - discount), 2)
     order_number = f"LX-{uuid.uuid4().hex[:8].upper()}"
-    
+
     order = Order(
         user_id=current_user.id,
         order_number=order_number,
-        total_amount=0,
+        total_amount=total_amount,
         status=order_status,
         payment_method=payment_method,
         payment_status=payment_status,
@@ -56,19 +94,10 @@ def create_order(
     )
     db.add(order)
     db.flush()
-    
+
     items_data = []
     for item in cart_items:
         product = item.product
-        if product.stock < item.quantity:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Insufficient stock for {product.name}",
-            )
-        
-        item_total = float(product.price) * item.quantity
-        total_amount += item_total
-        
         order_item = OrderItem(
             order_id=order.id,
             product_id=item.product_id,
@@ -76,25 +105,25 @@ def create_order(
             price=product.price,
         )
         db.add(order_item)
-        
         items_data.append({
             "name": product.name,
             "quantity": item.quantity,
             "price": float(product.price),
         })
-        
         product.stock -= item.quantity
-    
-    order.total_amount = total_amount
-    
+
+    if coupon:
+        coupon.used_count = (coupon.used_count or 0) + 1
+
     db.query(CartItem).filter(CartItem.user_id == current_user.id).delete()
-    
+
     db.commit()
     db.refresh(order)
-    
-    order_date = order.created_at.strftime("%Y-%m-%d %H:%M")
-    
-    background_tasks.add_task(send_order_confirmation,
+
+    order_date = (order.created_at or datetime.utcnow()).strftime("%Y-%m-%d %H:%M")
+
+    background_tasks.add_task(
+        send_order_confirmation,
         customer_email=current_user.email,
         customer_name=current_user.full_name or current_user.username,
         order_number=order.order_number,
@@ -104,10 +133,12 @@ def create_order(
         items=items_data,
         total_amount=total_amount,
         shipping_address=order_data.shipping_address,
+        order_id=order.id,
     )
-    
-    background_tasks.add_task(send_new_order_notification,
-        admin_email="admin@luxemart.com",
+
+    background_tasks.add_task(
+        send_new_order_notification,
+        admin_email=settings.ADMIN_EMAIL,
         order_number=order.order_number,
         customer_name=current_user.full_name or current_user.username,
         customer_email=current_user.email,
@@ -117,7 +148,7 @@ def create_order(
         items_text=", ".join([f"{item['name']} x{item['quantity']}" for item in items_data]),
         shipping_address=order_data.shipping_address,
     )
-    
+
     return order
 
 
@@ -187,8 +218,8 @@ def buy_now(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not order_data.buy_now_product_id or not order_data.buy_now_quantity:
-        raise HTTPException(status_code=400, detail="Product and quantity required for Buy Now")
+    if not order_data.buy_now_product_id or not order_data.buy_now_quantity or order_data.buy_now_quantity <= 0:
+        raise HTTPException(status_code=400, detail="Valid product and quantity required for Buy Now")
     
     product = db.query(Product).filter(Product.id == order_data.buy_now_product_id).first()
     if not product:
@@ -197,21 +228,19 @@ def buy_now(
     if product.stock < order_data.buy_now_quantity:
         raise HTTPException(status_code=400, detail=f"Insufficient stock. Available: {product.stock}")
     
-    payment_method = order_data.payment_method
-    if payment_method == "cod":
-        payment_status = "pending"
-        order_status = "pending"
-    elif payment_method == "upi":
-        payment_status = "pending"
-        order_status = "pending"
-    elif payment_method == "card":
-        payment_status = "completed"
-        order_status = "processing"
-    else:
-        payment_status = "pending"
-        order_status = "pending"
-    
-    total_amount = float(product.price) * order_data.buy_now_quantity
+    payment_method = order_data.payment_method.lower()
+    if payment_method not in ("cod", "upi", "card"):
+        raise HTTPException(status_code=400, detail="Invalid payment method")
+
+    payment_status = "pending"
+    order_status = "pending"
+
+    subtotal = float(product.price) * order_data.buy_now_quantity
+    discount = 0.0
+    coupon = None
+    if order_data.coupon_code:
+        discount, coupon = _apply_coupon(db, order_data.coupon_code, subtotal)
+    total_amount = round(max(0.0, subtotal - discount), 2)
     order_number = f"LX-{uuid.uuid4().hex[:8].upper()}"
     
     order = Order(
@@ -235,6 +264,8 @@ def buy_now(
     db.add(order_item)
     
     product.stock -= order_data.buy_now_quantity
+    if coupon:
+        coupon.used_count = (coupon.used_count or 0) + 1
     
     db.commit()
     db.refresh(order)
@@ -245,7 +276,7 @@ def buy_now(
         "price": float(product.price),
     }
     
-    order_date = order.created_at.strftime("%Y-%m-%d %H:%M")
+    order_date = (order.created_at or datetime.utcnow()).strftime("%Y-%m-%d %H:%M")
     
     background_tasks.add_task(send_order_confirmation,
         customer_email=str(current_user.email),
@@ -257,10 +288,11 @@ def buy_now(
         items=[item_data],
         total_amount=total_amount,
         shipping_address=order_data.shipping_address,
+        order_id=order.id,
     )
     
     background_tasks.add_task(send_new_order_notification,
-        admin_email="admin@luxemart.com",
+        admin_email=settings.ADMIN_EMAIL,
         order_number=str(order.order_number),
         customer_name=str(current_user.full_name or current_user.username),
         customer_email=str(current_user.email),

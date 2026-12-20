@@ -143,6 +143,7 @@ class OrderCreate(BaseModel):
     payment_method: str = "card"
     upi_id: Optional[str] = None
     shipping_address: str
+    coupon_code: Optional[str] = None
     buy_now_product_id: Optional[int] = None
     buy_now_quantity: Optional[int] = None
 

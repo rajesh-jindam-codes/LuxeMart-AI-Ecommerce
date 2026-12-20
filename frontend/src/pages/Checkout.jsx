@@ -10,6 +10,7 @@ import {
   Tag,
   Check,
   AlertCircle,
+  AlertTriangle,
   ShoppingBag,
   Smartphone,
   Shield,
@@ -119,7 +120,6 @@ export default function Checkout() {
     script.src = 'https://checkout.razorpay.com/v1/checkout.js'
     script.onload = () => setRazorpayLoaded(true)
     script.onerror = () => {
-      setPaymentMethods(prev => ({ ...prev, card: false }))
       console.error('Failed to load Razorpay SDK')
     }
     document.body.appendChild(script)
@@ -156,7 +156,7 @@ export default function Checkout() {
     setCouponLoading(true)
     setCouponError('')
     try {
-      const res = await api.get(`/api/coupons/validate/${couponCode}?order_amount=${getTotal()}`)
+      const res = await api.get(`/api/coupons/validate/${encodeURIComponent(couponCode.trim())}?order_amount=${getTotal()}`)
       setAppliedCoupon(res.data)
     } catch (err) {
       setCouponError(err.response?.data?.detail || 'Invalid coupon')
@@ -193,35 +193,51 @@ export default function Checkout() {
     setLoading(true)
     setPaymentStage('creating')
     try {
-      // Create order first
+      // Create order first (starts pending until payment is verified)
       const orderRes = await api.post('/api/orders', {
         payment_method: 'card',
         shipping_address: shippingAddress,
+        coupon_code: appliedCoupon?.code || null,
       })
       const orderId = orderRes.data.id
 
-      // Create payment order via Razorpay
+      // Create payment order via Razorpay (or simulated order when SIMULATE_PAYMENTS=true)
       setPaymentStage('processing')
       const paymentRes = await api.post('/api/payments/create-order', {
         order_id: orderId,
         payment_method: 'card',
       })
 
-      const { razorpay_order_id, amount, key_id } = paymentRes.data
+      const { razorpay_order_id, amount, key_id, simulated, reference_id } = paymentRes.data
 
-      // Verify payment using the secure service
+      if (simulated) {
+        setPaymentStage('verifying')
+        await paymentService.verifyPayment({
+          razorpayPaymentId: `sim_pay_${reference_id}`,
+          razorpayOrderId: razorpay_order_id,
+          orderId,
+          razorpaySignature: 'simulated',
+        })
+        setPaymentSuccess(true)
+        setPaymentStage('completed')
+        await clearCart()
+        setTimeout(() => navigate('/orders'), 2500)
+        return
+      }
+
+      // Real Razorpay checkout flow
       const handler = paymentService.setupRazorpayHandler(
         {
           keyId: key_id,
-          amount: amount * 100,
+          amount: Math.round(amount * 100),
           currency: 'INR',
-          orderId: razorpay_order_id,
+          orderId,
+          razorpayOrderId: razorpay_order_id,
           name: 'LuxeMart',
           description: `Order #${orderRes.data.order_number}`,
           themeColor: '#3B82F6',
         },
-        async (result) => {
-          // Payment verified successfully by server
+        async () => {
           setPaymentSuccess(true)
           setPaymentStage('completed')
           await clearCart()
@@ -236,12 +252,13 @@ export default function Checkout() {
 
       if (handler) {
         handler.open()
+      } else {
+        setLoading(false)
       }
     } catch (err) {
       setPaymentError(err.response?.data?.detail || 'Payment initialization failed')
       setPaymentStage('failed')
-    } finally {
-      // Don't reset loading here for handler flow; let callbacks handle it
+      setLoading(false)
     }
   }
 
@@ -256,6 +273,7 @@ export default function Checkout() {
       const orderRes = await api.post('/api/orders', {
         payment_method: 'upi',
         shipping_address: shippingAddress,
+        coupon_code: appliedCoupon?.code || null,
       })
       const orderId = orderRes.data.id
 
@@ -270,14 +288,17 @@ export default function Checkout() {
         upi_payment_url,
         reference_id,
         transaction_id,
+        upi_merchant_id,
+        amount,
       } = paymentRes.data
 
       setUpiPaymentData({
         orderId,
         transactionId: transaction_id,
         referenceId: reference_id,
+        upiMerchantId: upi_merchant_id || 'demo@upi',
         upiUrl: upi_payment_url,
-        amount: getFinalTotal(),
+        amount: amount ?? getFinalTotal(),
       })
 
       setPaymentStage('awaiting_user')
@@ -310,9 +331,9 @@ export default function Checkout() {
       const verifyRes = await api.post('/api/payments/verify-upi', {
         order_id: upiPaymentData.orderId,
         upi_transaction_id: upiPaymentData.referenceId,
-        upi_merchant_id: 'demo@upi', // In production, this comes from UPI app callback
+        upi_merchant_id: upiPaymentData.upiMerchantId || 'demo@upi',
         amount: upiPaymentData.amount,
-        checksum: 'demo', // In production: actual checksum from UPI callback
+        checksum: 'demo',
         timestamp: Math.floor(Date.now() / 1000),
       })
 
@@ -347,6 +368,7 @@ export default function Checkout() {
       await api.post('/api/orders', {
         payment_method: method,
         shipping_address: shippingAddress,
+        coupon_code: appliedCoupon?.code || null,
       })
       await clearCart()
       setPaymentSuccess(true)
@@ -368,7 +390,17 @@ export default function Checkout() {
     )
   }
 
-  if (!user) return null
+  if (!user) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-20 text-center">
+        <ShoppingBag className="w-16 h-16 mx-auto text-neutral-300" />
+        <h2 className="text-xl font-bold mt-4">Please sign in to checkout</h2>
+        <button onClick={() => navigate('/login')} className="btn btn-primary mt-6">
+          Sign In
+        </button>
+      </div>
+    )
+  }
 
   if (items.length === 0 && !paymentSuccess) {
     return (

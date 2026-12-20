@@ -5,7 +5,6 @@ import { ShoppingCart, Heart, User, Search, Menu, X, Moon, Sun, LogOut, Package 
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
 import { useTheme } from '../context/ThemeContext'
-import api from '../services/api'
 
 export default function Header() {
   const [scrolled, setScrolled] = useState(false)
@@ -26,8 +25,8 @@ export default function Header() {
 
   function handleSearch(e) {
     e.preventDefault()
-    if (searchQuery) {
-      navigate(`/products?search=${searchQuery}`)
+    if (searchQuery.trim()) {
+      navigate(`/products?search=${encodeURIComponent(searchQuery.trim())}`)
       setSearchOpen(false)
       setSearchQuery('')
     }
@@ -42,7 +41,7 @@ export default function Header() {
   return (
     <header className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${scrolled ? 'backdrop-blur-xl bg-white/70 dark:bg-black/70 shadow-sm border-b border-neutral-200/50 dark:border-neutral-800/50' : 'bg-transparent'}`}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-18 py-4">
+        <div className="flex items-center justify-between h-[72px] py-4">
           <Link to="/" className="flex items-center gap-3 group">
             <div className="w-10 h-10 bg-primary-500 dark:bg-accent-500 flex items-center justify-center transition-transform duration-500 group-hover:scale-110">
               <span className="text-white font-heading font-bold text-2xl tracking-tighter">L</span>

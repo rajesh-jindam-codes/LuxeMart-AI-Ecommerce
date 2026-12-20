@@ -32,7 +32,7 @@ from app.schemas.payment_schemas import (
 from app.core.config import settings
 from app.core.payment_security import (
     verify_razorpay_signature,
-    verify_upi_payment,
+    verify_upi_payment as verify_upi_checksum,
     verify_webhook_signature,
     verify_payment_timestamp,
     check_payment_limits,
@@ -86,6 +86,8 @@ def create_payment_order(
 
     if existing_txn:
         if request.payment_method == "upi":
+            merchant_id = existing_txn.upi_merchant_id or settings.UPI_MERCHANT_ID or "demo@upi"
+            is_simulated = bool(settings.SIMULATE_PAYMENTS and not (settings.UPI_MERCHANT_ID and settings.UPI_MERCHANT_KEY))
             return {
                 "order_id": order.id,
                 "transaction_id": existing_txn.id,
@@ -93,47 +95,57 @@ def create_payment_order(
                 "currency": "INR",
                 "payment_method": "upi",
                 "reference_id": existing_txn.reference_id,
-                "upi_merchant_id": existing_txn.upi_merchant_id or settings.UPI_MERCHANT_ID,
-                "upi_payment_url": f"upi://pay?pa={existing_txn.upi_merchant_id or settings.UPI_MERCHANT_ID}&pn=LuxeMart&am={order.total_amount}&cu=INR&tn=Order-{order.order_number}&tr={existing_txn.reference_id}",
+                "upi_merchant_id": merchant_id,
+                "upi_payment_url": f"upi://pay?pa={merchant_id}&pn=LuxeMart&am={order.total_amount}&cu=INR&tn=Order-{order.order_number}&tr={existing_txn.reference_id}",
+                "simulated": is_simulated,
                 "message": "Resuming existing pending payment",
             }
         elif request.payment_method == "card":
+            is_simulated = bool(settings.SIMULATE_PAYMENTS and not (settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET))
             return {
                 "order_id": order.id,
                 "transaction_id": existing_txn.id,
                 "razorpay_order_id": existing_txn.razorpay_order_id,
                 "amount": float(order.total_amount),
                 "currency": "INR",
-                "key_id": settings.RAZORPAY_KEY_ID,
+                "key_id": settings.RAZORPAY_KEY_ID or ("rzp_test_simulated" if is_simulated else None),
                 "payment_method": "card",
                 "reference_id": existing_txn.reference_id,
+                "simulated": is_simulated,
                 "message": "Resuming existing pending payment",
             }
 
     if request.payment_method == "card":
-        if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
+        has_razorpay = bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET)
+        if not has_razorpay and not settings.SIMULATE_PAYMENTS:
             raise HTTPException(status_code=503, detail="Payment service not configured")
 
-        client = razorpay.Client(
-            auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
-        )
-
-        amount_paise = int(float(order.total_amount) * 100)
-
-        razorpay_order = client.order.create(
-            {
-                "amount": amount_paise,
-                "currency": "INR",
-                "receipt": order.order_number,
-                "notes": {
-                    "order_id": str(order.id),
-                    "user_id": str(current_user.id),
-                    "payment_method": "card",
-                },
-            }
-        )
-
         reference_id = generate_payment_reference(order.id, "card")
+
+        if has_razorpay:
+            client = razorpay.Client(
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
+            )
+            amount_paise = int(round(float(order.total_amount) * 100))
+            razorpay_order = client.order.create(
+                {
+                    "amount": amount_paise,
+                    "currency": "INR",
+                    "receipt": order.order_number,
+                    "notes": {
+                        "order_id": str(order.id),
+                        "user_id": str(current_user.id),
+                        "payment_method": "card",
+                    },
+                }
+            )
+            razorpay_order_id = razorpay_order.get("id")
+            key_id = settings.RAZORPAY_KEY_ID
+            is_simulated = False
+        else:
+            razorpay_order_id = f"sim_order_{reference_id}"
+            key_id = "rzp_test_simulated"
+            is_simulated = True
 
         transaction = PaymentTransaction(
             order_id=order.id,
@@ -141,7 +153,7 @@ def create_payment_order(
             amount=float(order.total_amount),
             currency="INR",
             status="pending",
-            razorpay_order_id=razorpay_order.get("id"),
+            razorpay_order_id=razorpay_order_id,
             reference_id=reference_id,
         )
         db.add(transaction)
@@ -151,19 +163,21 @@ def create_payment_order(
         return {
             "transaction_id": transaction.id,
             "order_id": order.id,
-            "razorpay_order_id": razorpay_order.get("id"),
+            "razorpay_order_id": razorpay_order_id,
             "amount": float(order.total_amount),
             "currency": "INR",
-            "key_id": settings.RAZORPAY_KEY_ID,
+            "key_id": key_id,
             "payment_method": "card",
             "reference_id": reference_id,
+            "simulated": is_simulated,
         }
 
     elif request.payment_method == "upi":
-        # For UPI, we create a pending transaction and handle verification via webhook/callback
-        if not settings.UPI_MERCHANT_ID or not settings.UPI_MERCHANT_KEY:
+        has_upi = bool(settings.UPI_MERCHANT_ID and settings.UPI_MERCHANT_KEY)
+        if not has_upi and not settings.SIMULATE_PAYMENTS:
             raise HTTPException(status_code=503, detail="UPI payment service not configured")
 
+        merchant_id = settings.UPI_MERCHANT_ID or "demo@upi"
         reference_id = generate_payment_reference(order.id, "upi")
 
         transaction = PaymentTransaction(
@@ -173,7 +187,7 @@ def create_payment_order(
             currency="INR",
             status="pending",
             reference_id=reference_id,
-            upi_merchant_id=settings.UPI_MERCHANT_ID,
+            upi_merchant_id=merchant_id,
         )
         db.add(transaction)
         db.commit()
@@ -185,9 +199,10 @@ def create_payment_order(
             "amount": float(order.total_amount),
             "currency": "INR",
             "payment_method": "upi",
-            "upi_merchant_id": settings.UPI_MERCHANT_ID,
+            "upi_merchant_id": merchant_id,
             "reference_id": reference_id,
-            "upi_payment_url": f"upi://pay?pa={settings.UPI_MERCHANT_ID}&pn=LuxeMart&am={order.total_amount}&cu=INR&tn=Order-{order.order_number}&tr={reference_id}",
+            "upi_payment_url": f"upi://pay?pa={merchant_id}&pn=LuxeMart&am={order.total_amount}&cu=INR&tn=Order-{order.order_number}&tr={reference_id}",
+            "simulated": not has_upi,
         }
 
 
@@ -206,7 +221,8 @@ def verify_payment(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if not settings.RAZORPAY_KEY_SECRET:
+    has_razorpay = bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET)
+    if not has_razorpay and not settings.SIMULATE_PAYMENTS:
         raise HTTPException(status_code=503, detail="Payment service not configured")
 
     transaction = (
@@ -220,43 +236,45 @@ def verify_payment(
         raise HTTPException(status_code=404, detail="No pending transaction found")
 
     try:
-        is_valid = verify_razorpay_signature(
-            request.razorpay_order_id,
-            request.razorpay_payment_id,
-            request.razorpay_signature or "",
-        )
-
-        if not is_valid:
-            transaction.status = "failed"
-            transaction.signature_verified = False
-            order.payment_status = "failed"
-            db.commit()
-            raise HTTPException(
-                status_code=400, detail="Payment signature verification failed"
+        if has_razorpay:
+            is_valid = verify_razorpay_signature(
+                request.razorpay_order_id,
+                request.razorpay_payment_id,
+                request.razorpay_signature or "",
             )
 
-        # Fetch payment details from Razorpay for confirmation
-        client = razorpay.Client(
-            auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
-        )
-        payment = client.payment.fetch(request.razorpay_payment_id)
+            if not is_valid:
+                transaction.status = "failed"
+                transaction.signature_verified = False
+                order.payment_status = "failed"
+                db.commit()
+                raise HTTPException(
+                    status_code=400, detail="Payment signature verification failed"
+                )
 
-        if payment.get("status") != "captured":
-            transaction.status = "failed"
-            transaction.razorpay_payment_id = request.razorpay_payment_id
-            transaction.payment_gateway_response = str(payment)
-            order.payment_status = "failed"
-            db.commit()
-            raise HTTPException(
-                status_code=400, detail="Payment not captured by gateway"
+            client = razorpay.Client(
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
             )
+            payment = client.payment.fetch(request.razorpay_payment_id)
 
-        # Payment successful
+            if payment.get("status") != "captured":
+                transaction.status = "failed"
+                transaction.razorpay_payment_id = request.razorpay_payment_id
+                transaction.payment_gateway_response = str(payment)
+                order.payment_status = "failed"
+                db.commit()
+                raise HTTPException(
+                    status_code=400, detail="Payment not captured by gateway"
+                )
+            gateway_response = str(payment)
+        else:
+            gateway_response = "Simulated card payment (SIMULATE_PAYMENTS=true)"
+
         transaction.status = "completed"
         transaction.razorpay_payment_id = request.razorpay_payment_id
         transaction.razorpay_signature = request.razorpay_signature
         transaction.signature_verified = True
-        transaction.payment_gateway_response = str(payment)
+        transaction.payment_gateway_response = gateway_response
 
         order.payment_status = "completed"
         if order.status == "pending":
@@ -272,16 +290,18 @@ def verify_payment(
             "amount": float(transaction.amount),
             "order_id": order.id,
             "payment_method": "card",
+            "simulated": not has_razorpay,
             "verified_at": datetime.utcnow().isoformat(),
             "message": "Payment verified successfully",
         }
 
+    except HTTPException:
+        raise
     except PaymentSignatureError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        if "transaction" in dir():
-            transaction.status = "failed"
-            db.commit()
+        transaction.status = "failed"
+        db.commit()
         raise HTTPException(
             status_code=400,
             detail=f"Payment verification failed: {str(e)}",
@@ -324,30 +344,36 @@ def verify_upi_payment(
             detail="Payment timestamp validation failed. Request expired.",
         )
 
-    # Security check: verify amount matches
-    if float(request.amount) != float(order.total_amount):
+    # Security check: verify amount matches (allow tiny float rounding tolerance)
+    if abs(float(request.amount) - float(order.total_amount)) > 0.01:
         raise HTTPException(
             status_code=400,
             detail="Payment amount mismatch",
         )
 
+    has_upi_key = bool(settings.UPI_MERCHANT_KEY)
     try:
-        is_valid = verify_upi_payment(
-            request.upi_transaction_id,
-            request.upi_merchant_id,
-            float(request.amount),
-            request.checksum,
-            request.timestamp,
-        )
-
-        if not is_valid:
-            transaction.status = "failed"
-            transaction.signature_verified = False
-            order.payment_status = "failed"
-            db.commit()
-            raise HTTPException(
-                status_code=400, detail="UPI payment verification failed"
+        if has_upi_key:
+            is_valid = verify_upi_checksum(
+                request.upi_transaction_id,
+                request.upi_merchant_id,
+                float(request.amount),
+                request.checksum,
+                request.timestamp,
             )
+
+            if not is_valid:
+                transaction.status = "failed"
+                transaction.signature_verified = False
+                order.payment_status = "failed"
+                db.commit()
+                raise HTTPException(
+                    status_code=400, detail="UPI payment verification failed"
+                )
+        elif not settings.SIMULATE_PAYMENTS:
+            raise HTTPException(status_code=503, detail="UPI payment service not configured")
+        else:
+            transaction.payment_gateway_response = "Simulated UPI payment (SIMULATE_PAYMENTS=true)"
 
         # UPI payment verified successfully
         transaction.status = "completed"
@@ -369,10 +395,13 @@ def verify_upi_payment(
             "amount": float(transaction.amount),
             "payment_method": "upi",
             "upi_transaction_id": request.upi_transaction_id,
+            "simulated": not has_upi_key,
             "verified_at": datetime.utcnow().isoformat(),
             "message": "UPI payment verified successfully",
         }
 
+    except HTTPException:
+        raise
     except PaymentSignatureError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except PaymentVerificationError as e:
@@ -472,29 +501,43 @@ async def payment_webhook(
     raw_body = await request.body()
 
     try:
-        # Verify webhook signature
-        if payload.signature:
-            payload_bytes = payload.payload.encode("utf-8") if isinstance(payload.payload, str) else payload.payload
-            sig_valid = verify_webhook_signature(payload_bytes, payload.signature)
+        # Always require and verify webhook signature
+        if not payload.signature:
+            return JSONResponse(
+                status_code=401,
+                content={"success": False, "error": "Missing webhook signature"},
+            )
 
-            if not sig_valid:
-                return JSONResponse(
-                    status_code=401,
-                    content={"success": False, "error": "Invalid webhook signature"},
-                )
+        payload_bytes = payload.payload.encode("utf-8") if isinstance(payload.payload, str) else payload.payload
+        sig_valid = verify_webhook_signature(payload_bytes, payload.signature)
+
+        if not sig_valid:
+            return JSONResponse(
+                status_code=401,
+                content={"success": False, "error": "Invalid webhook signature"},
+            )
 
         # Parse the webhook payload
         import json
         data = json.loads(payload.payload) if isinstance(payload.payload, str) else payload.payload
 
-        order_id = data.get("order_id") or data.get("customNotes", {}).get("order_id")
+        order_id_raw = data.get("order_id") or data.get("customNotes", {}).get("order_id")
+        razorpay_order_id = data.get("razorpay_order_id")
         transaction_id = data.get("id") or data.get("payment_id") or data.get("razorpay_payment_id")
-        status = data.get("status", data.get("event", "unknown"))
+        event_status = data.get("status", data.get("event", "unknown"))
 
-        if not order_id:
+        if order_id_raw is None:
             return JSONResponse(
                 status_code=400,
                 content={"success": False, "error": "Order ID not found in webhook"},
+            )
+
+        try:
+            order_id = int(order_id_raw)
+        except (TypeError, ValueError):
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "error": "Invalid order ID in webhook"},
             )
 
         order = db.query(Order).filter(Order.id == order_id).first()
@@ -504,34 +547,26 @@ async def payment_webhook(
                 content={"success": False, "error": "Order not found"},
             )
 
-        transaction = (
-            db.query(PaymentTransaction)
-            .filter(PaymentTransaction.order_id == order_id)
-            .filter(PaymentTransaction.razorpay_order_id == data.get("order_id")
-                     if data.get("order_id") != str(order_id) else None)
-            .first()
-        )
+        txn_query = db.query(PaymentTransaction).filter(PaymentTransaction.order_id == order_id)
+        if razorpay_order_id:
+            transaction = txn_query.filter(PaymentTransaction.razorpay_order_id == razorpay_order_id).first()
+        else:
+            transaction = None
 
         if not transaction:
-            # Try finding by webhook data
-            transaction = (
-                db.query(PaymentTransaction)
-                .filter(PaymentTransaction.order_id == order_id)
-                .filter(PaymentTransaction.status == "pending")
-                .first()
-            )
+            transaction = txn_query.filter(PaymentTransaction.status == "pending").first()
 
         if transaction:
             transaction.webhook_verified = True
             transaction.payment_gateway_response = str(data)
 
-            if status in ("captured", "paid", "success", "completed"):
+            if event_status in ("captured", "paid", "success", "completed"):
                 transaction.status = "completed"
                 transaction.razorpay_payment_id = transaction_id or data.get("payment_id")
                 order.payment_status = "completed"
                 if order.status == "pending":
                     order.status = "processing"
-            elif status in ("failed", "error", "cancelled"):
+            elif event_status in ("failed", "error", "cancelled"):
                 transaction.status = "failed"
                 order.payment_status = "failed"
 

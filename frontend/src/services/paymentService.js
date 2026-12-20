@@ -116,7 +116,7 @@ const paymentService = {
       currency: config.currency || 'INR',
       name: config.name || 'LuxeMart',
       description: config.description || 'Order Payment',
-      order_id: config.orderId,
+      order_id: config.razorpayOrderId || config.orderId,
       handler: async function (response) {
         try {
           const result = await paymentService.verifyPayment({

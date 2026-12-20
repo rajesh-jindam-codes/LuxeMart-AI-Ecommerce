@@ -16,19 +16,19 @@ export default function Products() {
 
   useEffect(() => {
     fetchProducts()
-  }, [category, search])
+  }, [category, search, sortBy])
 
   async function fetchProducts() {
     setLoading(true)
     try {
-      let params = ''
-      if (category) params += `category=${category}&`
-      if (search) params += `search=${search}&`
-      const response = await api.get(`/api/products?${params}`)
-      let data = response.data || []
-      if (sortBy === 'price-low') data = data.sort((a, b) => a.price - b.price)
-      else if (sortBy === 'price-high') data = data.sort((a, b) => b.price - a.price)
-      else if (sortBy === 'rating') data = data.sort((a, b) => b.rating - a.rating)
+      const params = new URLSearchParams()
+      if (category) params.set('category', category)
+      if (search) params.set('search', search)
+      const response = await api.get(`/api/products?${params.toString()}`)
+      let data = [...(response.data || [])]
+      if (sortBy === 'price-low') data.sort((a, b) => a.price - b.price)
+      else if (sortBy === 'price-high') data.sort((a, b) => b.price - a.price)
+      else if (sortBy === 'rating') data.sort((a, b) => b.rating - a.rating)
       setProducts(data)
     } catch (error) {
       console.error('Failed to fetch products:', error)
@@ -50,7 +50,7 @@ export default function Products() {
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4" />
-            <select value={sortBy} onChange={(e) => { setSortBy(e.target.value); fetchProducts(); }} className="px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent focus:outline-none focus:border-primary-500">
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent focus:outline-none focus:border-primary-500">
               <option value="newest">Newest</option>
               <option value="price-low">Price: Low to High</option>
               <option value="price-high">Price: High to Low</option>
@@ -67,7 +67,7 @@ export default function Products() {
       {loading ? (
         <div className={`grid gap-6 ${view === 'grid' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1'}`}>
           {[...Array(8)].map((_, i) => (
-            <motion div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.05 }} className="skeleton h-80 rounded-2xl" />
+            <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.05 }} className="skeleton h-80 rounded-2xl" />
           ))}
         </div>
       ) : products.length === 0 ? (

@@ -64,3 +64,5 @@ class PaymentLimitsResponse(BaseModel):
     max_cod_amount: float
     max_order_amount: float
     supported_methods: list[str] = ["cod", "upi", "card"]
+    upi_merchant_id: Optional[str] = None
+    simulate_payments: bool = True

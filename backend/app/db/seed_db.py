@@ -46,6 +46,11 @@ USERS = [
 
 
 def main():
+    from app.core.database import Base, engine
+    import app.models.models  # noqa: F401
+    import app.models.payment_model  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
     pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
     conn = sqlite3.connect(DB_PATH)

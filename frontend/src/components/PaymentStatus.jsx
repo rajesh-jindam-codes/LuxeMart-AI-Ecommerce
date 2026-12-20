@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { CheckCircle, XCircle, Clock, Shield, AlertTriangle, Loader2, CreditCard, Wallet, Banknote } from 'lucide-react'
+import { CheckCircle, XCircle, Clock, Shield, AlertTriangle, Loader2, CreditCard, Wallet, Banknote, Package } from 'lucide-react'
 import api from '../services/api'
 
 const statusConfig = {
@@ -9,6 +9,7 @@ const statusConfig = {
     icon: Clock,
     color: 'text-yellow-500',
     bgColor: 'bg-yellow-50',
+    borderColor: 'border-yellow-200 dark:border-yellow-800',
     darkBgColor: 'bg-yellow-900/20',
     label: 'Pending',
     description: 'Waiting for payment confirmation',
@@ -17,6 +18,7 @@ const statusConfig = {
     icon: Loader2,
     color: 'text-blue-500',
     bgColor: 'bg-blue-50',
+    borderColor: 'border-blue-200 dark:border-blue-800',
     darkBgColor: 'bg-blue-900/20',
     label: 'Processing',
     description: 'Payment is being verified',
@@ -25,6 +27,7 @@ const statusConfig = {
     icon: CheckCircle,
     color: 'text-green-500',
     bgColor: 'bg-green-50',
+    borderColor: 'border-green-200 dark:border-green-800',
     darkBgColor: 'bg-green-900/20',
     label: 'Completed',
     description: 'Payment verified successfully',
@@ -33,6 +36,7 @@ const statusConfig = {
     icon: XCircle,
     color: 'text-red-500',
     bgColor: 'bg-red-50',
+    borderColor: 'border-red-200 dark:border-red-800',
     darkBgColor: 'bg-red-900/20',
     label: 'Failed',
     description: 'Payment could not be verified',
@@ -41,6 +45,7 @@ const statusConfig = {
     icon: XCircle,
     color: 'text-neutral-500',
     bgColor: 'bg-neutral-50',
+    borderColor: 'border-neutral-200 dark:border-neutral-800',
     darkBgColor: 'bg-neutral-900/20',
     label: 'Cancelled',
     description: 'Payment was cancelled',
@@ -164,11 +169,7 @@ export default function PaymentStatus({ transaction: propTransaction, onRetry })
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className="p-6 rounded-2xl border transition-all"
-        style={{
-          backgroundColor: 'var(--card-bg, white)',
-          borderColor: status.bgColor.replace('bg-', 'border-'),
-        }}
+        className={`p-6 rounded-2xl border bg-white dark:bg-dark-card transition-all ${status.borderColor}`}
       >
         <div className="flex items-start gap-4">
           <div
@@ -183,7 +184,7 @@ export default function PaymentStatus({ transaction: propTransaction, onRetry })
                 <MethodIcon className="w-4 h-4" style={{ color: method.color }} />
                 <span className="font-medium text-sm">{method.label}</span>
                 <span className="text-xs px-2 py-0.5 rounded-full" style={{ color: method.color, backgroundColor: `${method.color}15` }}>
-                  {transaction.reference_id || `PAY-${transaction.id}`}
+                  {transaction.reference_id || `PAY-${transaction.transaction_id}`}
                 </span>
               </div>
               <Badge status={transaction.status} />
@@ -235,7 +236,7 @@ export default function PaymentStatus({ transaction: propTransaction, onRetry })
                   className="mt-4 pt-3 border-t border-neutral-200"
                 >
                   <button
-                    onClick={() => onRetry(transaction.id)}
+                    onClick={() => onRetry(transaction.transaction_id)}
                     className="flex items-center gap-2 text-sm text-blue-600 hover:text-blue-700 font-medium transition-colors"
                   >
                     <Clock className="w-4 h-4" />

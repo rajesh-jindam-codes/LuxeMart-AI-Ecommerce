@@ -1,11 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 import secrets
-import os
-import random
 from datetime import datetime, timedelta
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token
 from app.core.email_service import send_password_reset_email, send_otp_reset_email
@@ -60,44 +59,37 @@ def register(user_data: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=Token)
 def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    from sqlalchemy import or_, func
-    print(f"DEBUG LOGIN: Received username='{form_data.username}', password='{form_data.password}'")
     user = db.query(User).filter(
         or_(
             func.lower(User.email) == func.lower(form_data.username),
-            func.lower(User.username) == func.lower(form_data.username)
+            func.lower(User.username) == func.lower(form_data.username),
         )
     ).first()
-    if user:
-        is_valid = verify_password(form_data.password, user.password_hash)
-        print(f"DEBUG LOGIN: Found user ID={user.id}, Hash={user.password_hash}, PassValid={is_valid}")
-    else:
-        print(f"DEBUG LOGIN: User not found in DB")
-    
+
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
-    if user.password_hash is None:
+
+    if not user.password_hash:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Please sign in with Google",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     if not verify_password(form_data.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     access_token = create_access_token(data={"sub": str(user.id), "username": user.username})
     refresh_token = create_refresh_token(data={"sub": str(user.id), "username": user.username})
-    
+
     return {"access_token": access_token, "refresh_token": refresh_token}
 
 
@@ -158,42 +150,41 @@ def google_auth(google_data: GoogleAuthRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/forgot-password")
-def forgot_password(request: ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(
+    request: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """Send password reset email."""
     user = db.query(User).filter(func.lower(User.email) == func.lower(request.email)).first()
-    
+
     if not user:
         return {"message": "If the email exists, a password reset link will be sent."}
-    
+
     is_oauth = user.is_oauth if user.is_oauth is not None else False
     has_password = user.password_hash is not None and user.password_hash != ""
-    
+
     if is_oauth and not has_password:
         return {"message": "This account is linked to Google. Please sign in with Google."}
-    
+
     token = secrets.token_urlsafe(32)
     expires = datetime.utcnow() + timedelta(hours=1)
-    
+
     user.password_reset_token = token
     user.password_reset_expires = expires
     db.commit()
-    
-    reset_link = f"{os.getenv('FRONTEND_URL', 'http://localhost:5173')}/reset-password?token={token}&email={user.email}"
-    
-    import asyncio
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        result = loop.run_until_complete(send_password_reset_email(
-            customer_email=user.email,
-            customer_name=user.full_name or "",
-            reset_link=reset_link,
-        ))
-        print(f"Email result: {result}")
-        loop.close()
-    except Exception as e:
-        print(f"Failed to send email: {e}")
-    
+
+    frontend_url = settings.FRONTEND_URL.rstrip("/")
+    reset_link = f"{frontend_url}/reset-password?token={token}&email={user.email}"
+
+    background_tasks.add_task(
+        send_password_reset_email,
+        customer_email=user.email,
+        customer_name=user.full_name or "",
+        reset_link=reset_link,
+        expires_minutes=60,
+    )
+
     return {"message": "If the email exists, a password reset link will be sent."}
 
 
@@ -202,58 +193,56 @@ def reset_password(request: ResetPasswordRequest, db: Session = Depends(get_db))
     """Reset password using token."""
     user = db.query(User).filter(
         func.lower(User.email) == func.lower(request.email),
-        User.password_reset_token == request.token
+        User.password_reset_token == request.token,
     ).first()
-    
-    if not user:
+
+    if not user or not user.password_reset_expires:
         raise HTTPException(status_code=400, detail="Invalid or expired reset token.")
-    
+
     if user.password_reset_expires < datetime.utcnow():
         raise HTTPException(status_code=400, detail="Reset token has expired.")
-    
+
     user.password_hash = get_password_hash(request.new_password)
     user.password_reset_token = None
     user.password_reset_expires = None
     db.commit()
-    
+
     return {"message": "Password has been reset successfully."}
 
 
 @router.post("/forgot-password-otp")
-def forgot_password_otp(request: ForgotPasswordOTPRequest, db: Session = Depends(get_db)):
+def forgot_password_otp(
+    request: ForgotPasswordOTPRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """Send password reset OTP via email."""
     user = db.query(User).filter(func.lower(User.email) == func.lower(request.email)).first()
-    
+
     if not user:
         return {"message": "If the email exists, a password reset OTP will be sent."}
-    
+
     is_oauth = user.is_oauth if user.is_oauth is not None else False
     has_password = user.password_hash is not None and user.password_hash != ""
-    
+
     if is_oauth and not has_password:
         return {"message": "This account is linked to Google. Please sign in with Google."}
-    
-    otp = str(random.randint(100000, 999999))
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
     expires = datetime.utcnow() + timedelta(minutes=10)
-    
+
     user.reset_otp = otp
     user.reset_otp_expires = expires
     db.commit()
-    
-    import asyncio
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        result = loop.run_until_complete(send_otp_reset_email(
-            customer_email=user.email,
-            customer_name=user.full_name or "",
-            otp=otp,
-        ))
-        print(f"Email result: {result}")
-        loop.close()
-    except Exception as e:
-        print(f"Failed to send OTP email: {e}")
-    
+
+    background_tasks.add_task(
+        send_otp_reset_email,
+        customer_email=user.email,
+        customer_name=user.full_name or "",
+        otp=otp,
+        expires_minutes=10,
+    )
+
     return {"message": "If the email exists, a password reset OTP will be sent.", "method": "otp"}
 
 
@@ -262,20 +251,20 @@ def reset_password_otp(request: ResetPasswordOTPRequest, db: Session = Depends(g
     """Reset password using OTP."""
     user = db.query(User).filter(
         func.lower(User.email) == func.lower(request.email),
-        User.reset_otp == request.otp
+        User.reset_otp == request.otp,
     ).first()
-    
-    if not user:
+
+    if not user or not user.reset_otp_expires:
         raise HTTPException(status_code=400, detail="Invalid OTP.")
-    
+
     if user.reset_otp_expires < datetime.utcnow():
         raise HTTPException(status_code=400, detail="OTP has expired.")
-    
+
     user.password_hash = get_password_hash(request.new_password)
     user.reset_otp = None
     user.reset_otp_expires = None
     user.password_reset_token = None
     user.password_reset_expires = None
     db.commit()
-    
+
     return {"message": "Password has been reset successfully."}

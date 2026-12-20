@@ -23,7 +23,12 @@ def get_analytics(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    total_revenue = db.query(func.sum(Order.total_amount)).scalar() or 0
+    total_revenue = (
+        db.query(func.sum(Order.total_amount))
+        .filter(Order.status != "cancelled")
+        .scalar()
+        or 0
+    )
     total_orders = db.query(Order).count()
     pending_orders = db.query(Order).filter(Order.status == "pending").count()
     completed_orders = db.query(Order).filter(Order.status == "delivered").count()
@@ -139,8 +144,15 @@ def delete_product(
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
+    has_orders = db.query(OrderItem).filter(OrderItem.product_id == product_id).first()
+    if has_orders:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete a product that is part of existing orders. Set its stock to 0 instead.",
+        )
     db.delete(product)
     db.commit()
+
 
 @router.post("/coupons", status_code=status.HTTP_201_CREATED)
 def create_coupon(
@@ -151,15 +163,21 @@ def create_coupon(
     from app.models.models import Coupon
     from datetime import datetime, timedelta
     from decimal import Decimal
-    
+
+    code = (coupon_data.get("code") or "").strip().upper()
+    if not code:
+        raise HTTPException(status_code=400, detail="Coupon code is required")
+    if db.query(Coupon).filter(Coupon.code == code).first():
+        raise HTTPException(status_code=400, detail="Coupon code already exists")
+
     coupon = Coupon(
-        code=coupon_data.get("code", "").upper(),
+        code=code,
         discount_type=coupon_data.get("discount_type", "percentage"),
         discount_value=Decimal(str(coupon_data.get("discount_value", 0))),
         min_order_amount=Decimal(str(coupon_data.get("min_order_amount", 0))),
         max_uses=coupon_data.get("max_uses"),
         valid_from=datetime.utcnow(),
-        valid_until=datetime.utcnow() + timedelta(days=coupon_data.get("valid_days", 30)),
+        valid_until=datetime.utcnow() + timedelta(days=int(coupon_data.get("valid_days", 30))),
         is_active=True,
     )
     db.add(coupon)

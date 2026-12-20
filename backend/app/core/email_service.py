@@ -1,8 +1,10 @@
 import os
+import time
 from jinja2 import Template
 from typing import Optional, List
 import aiosmtplib
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 
 from app.core.config import settings
 
@@ -12,7 +14,7 @@ SMTP_USER = settings.SMTP_USER or ""
 SMTP_PASSWORD = settings.SMTP_PASSWORD or ""
 FROM_EMAIL = settings.FROM_EMAIL or SMTP_USER
 FROM_NAME = settings.FROM_NAME or "LuxeMart"
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+FRONTEND_URL = (settings.FRONTEND_URL or os.getenv("FRONTEND_URL", "http://localhost:5173")).rstrip("/")
 
 
 BASE_CSS = """
@@ -289,6 +291,13 @@ ORDER_TO_ADMIN_HTML = """
 """
 
 
+def _is_placeholder(value: Optional[str]) -> bool:
+    if not value or not value.strip():
+        return True
+    lower = value.strip().lower()
+    return lower.startswith("your-") or lower.startswith("your_")
+
+
 async def send_email(
     to_email: str,
     subject: str,
@@ -296,17 +305,25 @@ async def send_email(
     text_content: Optional[str] = None,
 ) -> bool:
     """Send an email using SMTP."""
-    if not SMTP_USER or not SMTP_PASSWORD:
-        print(f"[EMAIL] Would send to {to_email}: {subject}")
-        return True
-    
+    if _is_placeholder(SMTP_USER) or _is_placeholder(SMTP_PASSWORD):
+        print(
+            f"[EMAIL] SMTP not configured (set real SMTP_USER/SMTP_PASSWORD in backend/.env). Would send to {to_email}: {subject}",
+            flush=True,
+        )
+        return False
+
     msg = EmailMessage()
     msg["From"] = f"{FROM_NAME} <{FROM_EMAIL}>"
     msg["To"] = to_email
     msg["Subject"] = subject
-    msg.set_content(text_content or "Please enable HTML viewing", subtype="html")
+    msg["Date"] = formatdate(localtime=True)
+    domain = FROM_EMAIL.split("@")[-1] if "@" in FROM_EMAIL else None
+    msg["Message-ID"] = make_msgid(domain=domain)
+    msg.set_content(text_content or "Please enable HTML viewing to see this email.")
     msg.add_alternative(html_content, subtype="html")
-    
+
+    started = time.perf_counter()
+    use_ssl = SMTP_PORT == 465
     try:
         await aiosmtplib.send(
             msg,
@@ -314,12 +331,16 @@ async def send_email(
             port=SMTP_PORT,
             username=SMTP_USER,
             password=SMTP_PASSWORD,
-            start_tls=True,
+            use_tls=use_ssl,
+            start_tls=not use_ssl,
+            timeout=20,
         )
-        print(f"[EMAIL] Sent to {to_email}: {subject}")
+        elapsed = time.perf_counter() - started
+        print(f"[EMAIL] Sent to {to_email} in {elapsed:.2f}s: {subject}", flush=True)
         return True
     except Exception as e:
-        print(f"[EMAIL] Failed to send to {to_email}: {e}")
+        elapsed = time.perf_counter() - started
+        print(f"[EMAIL] Failed to send to {to_email} after {elapsed:.2f}s: {type(e).__name__}: {e}", flush=True)
         return False
 
 
@@ -346,7 +367,7 @@ async def send_order_confirmation(
     
     tracking_url = f"{FRONTEND_URL}/orders"
     if order_id:
-        tracking_url = f"{FRONTEND_URL}/order/{order_id}"
+        tracking_url = f"{FRONTEND_URL}/orders/{order_id}/payment-status"
     
     payment_status_class = payment_status.lower().replace(" ", "-")
     
@@ -403,7 +424,7 @@ async def send_order_status_update(
     
     tracking_url = f"{FRONTEND_URL}/orders"
     if order_id:
-        tracking_url = f"{FRONTEND_URL}/order/{order_id}"
+        tracking_url = f"{FRONTEND_URL}/orders/{order_id}/payment-status"
     
     template = Template(ORDER_STATUS_HTML)
     html = template.render(

@@ -38,7 +38,7 @@ export default function Cart() {
             {items.map((item) => (
               <motion.div key={item.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -100 }} className="flex gap-4 p-4 bg-white dark:bg-dark-card rounded-2xl shadow-sm hover:shadow-md transition-shadow">
                 <Link to={`/product/${item.product_id}`} className="w-28 h-28 rounded-xl overflow-hidden bg-neutral-100 flex-shrink-0">
-                  <img src={item.product?.image_url || '/placeholder.jpg'} alt={item.product?.name} className="w-full h-full object-cover" />
+                  <img src={item.product?.image_url || '/placeholder.svg'} alt={item.product?.name} className="w-full h-full object-cover" />
                 </Link>
                 <div className="flex-1 min-w-0">
                   <Link to={`/product/${item.product_id}`} className="font-medium hover:text-primary-500 line-clamp-1">{item.product?.name}</Link>
@@ -66,11 +66,11 @@ export default function Cart() {
           <div className="p-6 bg-white dark:bg-dark-card rounded-2xl shadow-sm sticky top-24">
             <h2 className="font-heading font-bold text-lg">Order Summary</h2>
             <div className="mt-6 space-y-3">
-              <div className="flex justify-between"><span className="text-neutral-500">Subtotal</span><span className="font-medium">Rs. {getTotal()}</span></div>
+              <div className="flex justify-between"><span className="text-neutral-500">Subtotal</span><span className="font-medium">Rs. {getTotal().toFixed(2)}</span></div>
               <div className="flex justify-between"><span className="text-neutral-500">Shipping</span><span className="text-green-500 font-medium">Free</span></div>
               <div className="flex justify-between pt-4 border-t border-neutral-200 dark:border-neutral-700">
                 <span className="font-heading font-bold">Total</span>
-                <span className="font-heading font-bold text-xl text-primary-600">Rs. {getTotal()}</span>
+                <span className="font-heading font-bold text-xl text-primary-600">Rs. {getTotal().toFixed(2)}</span>
               </div>
             </div>
             <Link to="/checkout" className="btn btn-primary w-full mt-6 flex items-center justify-center gap-2">

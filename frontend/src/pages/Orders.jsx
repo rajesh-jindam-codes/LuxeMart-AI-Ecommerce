@@ -71,6 +71,20 @@ export default function Orders() {
     }
   }
 
+  function ensureRazorpayLoaded() {
+    return new Promise((resolve) => {
+      if (typeof window.Razorpay !== 'undefined') {
+        resolve(true)
+        return
+      }
+      const script = document.createElement('script')
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js'
+      script.onload = () => resolve(true)
+      script.onerror = () => resolve(false)
+      document.body.appendChild(script)
+    })
+  }
+
   async function handleRetryPayment(orderId) {
     setRetryingPayment(orderId)
     try {
@@ -126,11 +140,12 @@ export default function Orders() {
             theme: { color: '#3B82F6' },
           }
 
-          if (typeof window.Razorpay !== 'undefined') {
+          const loaded = await ensureRazorpayLoaded()
+          if (loaded && typeof window.Razorpay !== 'undefined') {
             const rzp = new window.Razorpay(handlerOptions)
             rzp.open()
           } else {
-            alert('Razorpay SDK not loaded. Please refresh the page.')
+            alert('Razorpay SDK not loaded. Please check your connection and try again.')
           }
         }
       } else {
@@ -199,7 +214,7 @@ export default function Orders() {
                     const StatusIcon = statusIcons[order.status] || Package
                     return <StatusIcon className="w-3.5 h-3.5" />
                   })()}
-                  {order.status.charAt(0).toUpperCase() + order.status.replace('_', ' ')}
+                  {order.status.charAt(0).toUpperCase() + order.status.slice(1).replaceAll('_', ' ')}
                 </div>
 
                 <div className="text-right">
@@ -219,7 +234,7 @@ export default function Orders() {
                     {order.items?.map((item) => (
                       <div key={item.id} className="flex items-center gap-4">
                         <div className="w-16 h-16 rounded-lg bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
-                          <img src={item.product?.image_url || '/placeholder.jpg'} alt={item.product?.name} className="w-full h-full object-cover" />
+                          <img src={item.product?.image_url || '/placeholder.svg'} alt={item.product?.name} className="w-full h-full object-cover" />
                         </div>
                         <div className="flex-1">
                           <p className="font-medium">{item.product?.name}</p>

@@ -14,8 +14,14 @@ let app;
 let auth;
 let googleProvider;
 
+const isPlaceholder = (value) =>
+  !value ||
+  value.trim() === '' ||
+  value.startsWith('your_') ||
+  value.startsWith('your-')
+
 try {
-  if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "your_key") {
+  if (!isPlaceholder(firebaseConfig.apiKey) && !isPlaceholder(firebaseConfig.authDomain) && !isPlaceholder(firebaseConfig.projectId)) {
     app = initializeApp(firebaseConfig);
     auth = getAuth(app);
     googleProvider = new GoogleAuthProvider();

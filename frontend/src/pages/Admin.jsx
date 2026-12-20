@@ -13,7 +13,8 @@ export default function Admin() {
   const [loading, setLoading] = useState(true)
   const [showProductModal, setShowProductModal] = useState(false)
   const [editingProduct, setEditingProduct] = useState(null)
-  const [productForm, setProductForm] = useState({ name: '', description: '', price: 0, original_price: 0, category: 'fashion', stock: 0, image_url: '', is_featured: false, is_new: false })
+  const emptyForm = { name: '', description: '', price: 0, original_price: 0, category: 'Fashions', stock: 0, image_url: '', is_featured: false, is_new: false }
+  const [productForm, setProductForm] = useState(emptyForm)
   const [statusFilter, setStatusFilter] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
   const { user } = useAuth()
@@ -50,7 +51,7 @@ export default function Admin() {
       }
       setShowProductModal(false)
       setEditingProduct(null)
-      setProductForm({ name: '', description: '', price: 0, original_price: 0, category: 'fashion', stock: 0, image_url: '', is_featured: false, is_new: false })
+      setProductForm(emptyForm)
       fetchData()
     } catch (e) { console.error(e) }
   }
@@ -159,11 +160,11 @@ export default function Admin() {
                     <Eye className="w-5 h-5 text-blue-500 mb-2" />
                     <p className="font-medium">View Orders</p>
                   </button>
-                  <button className="p-4 bg-green-50 dark:bg-green-900/20 rounded-xl text-left hover:bg-green-100 dark:hover:bg-green-900/30 transition-colors">
+                  <button onClick={() => { setActiveTab('orders'); setStatusFilter('processing') }} className="p-4 bg-green-50 dark:bg-green-900/20 rounded-xl text-left hover:bg-green-100 dark:hover:bg-green-900/30 transition-colors">
                     <CheckCircle className="w-5 h-5 text-green-500 mb-2" />
                     <p className="font-medium">Confirm Shipments</p>
                   </button>
-                  <button className="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-xl text-left hover:bg-purple-100 dark:hover:bg-purple-900/30 transition-colors">
+                  <button onClick={() => setActiveTab('products')} className="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-xl text-left hover:bg-purple-100 dark:hover:bg-purple-900/30 transition-colors">
                     <Package className="w-5 h-5 text-purple-500 mb-2" />
                     <p className="font-medium">Manage Stock</p>
                   </button>
@@ -230,7 +231,7 @@ export default function Admin() {
             <div className="bg-white dark:bg-dark-card rounded-2xl shadow-sm overflow-hidden">
               <div className="p-4 border-b border-neutral-200 dark:border-neutral-700 flex justify-between items-center">
                 <h3 className="font-heading font-bold">Products ({products.length})</h3>
-                <button onClick={() => { setEditingProduct(null); setShowProductModal(true) }} className="btn btn-primary flex items-center gap-2"><Plus className="w-4 h-4" />Add Product</button>
+                <button onClick={() => { setEditingProduct(null); setProductForm(emptyForm); setShowProductModal(true) }} className="btn btn-primary flex items-center gap-2"><Plus className="w-4 h-4" />Add Product</button>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full">
@@ -294,26 +295,26 @@ export default function Admin() {
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium mb-1">Price ($)</label>
-                    <input type="number" placeholder="0.00" value={productForm.price} onChange={e => setProductForm({...productForm, price: parseFloat(e.target.value)})} className="input" />
+                    <label className="block text-sm font-medium mb-1">Price (₹)</label>
+                    <input type="number" placeholder="0.00" value={productForm.price} onChange={e => setProductForm({...productForm, price: parseFloat(e.target.value) || 0})} className="input" />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium mb-1">Original Price ($)</label>
-                    <input type="number" placeholder="0.00" value={productForm.original_price} onChange={e => setProductForm({...productForm, original_price: parseFloat(e.target.value)})} className="input" />
+                    <label className="block text-sm font-medium mb-1">Original Price (₹)</label>
+                    <input type="number" placeholder="0.00" value={productForm.original_price} onChange={e => setProductForm({...productForm, original_price: parseFloat(e.target.value) || 0})} className="input" />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium mb-1">Category</label>
                     <select value={productForm.category} onChange={e => setProductForm({...productForm, category: e.target.value})} className="input">
-                      <option value="fashion">Fashion</option>
-                      <option value="electronics">Electronics</option>
-                      <option value="furnitures">Furnitures</option>
+                      <option value="Fashions">Fashion</option>
+                      <option value="Electronics">Electronics</option>
+                      <option value="Furnitures">Furnitures</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-sm font-medium mb-1">Stock</label>
-                    <input type="number" placeholder="0" value={productForm.stock} onChange={e => setProductForm({...productForm, stock: parseInt(e.target.value)})} className="input" />
+                    <input type="number" placeholder="0" value={productForm.stock} onChange={e => setProductForm({...productForm, stock: parseInt(e.target.value, 10) || 0})} className="input" />
                   </div>
                 </div>
                 <div>

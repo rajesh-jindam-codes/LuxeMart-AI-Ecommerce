@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime
 from app.core.database import get_db
 from app.routers.auth import get_current_user
+from app.routers.admin import require_admin
 from app.models.models import User, Coupon
 from app.schemas.schemas import CouponApplyRequest, CouponResponse
 
@@ -73,6 +74,7 @@ def create_coupon(
     max_uses: int = 100,
     valid_days: int = 30,
     db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
 ):
     from datetime import timedelta
     from decimal import Decimal

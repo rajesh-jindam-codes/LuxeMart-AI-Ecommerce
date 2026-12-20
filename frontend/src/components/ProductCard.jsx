@@ -1,11 +1,44 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Heart, ShoppingCart, Star, Zap } from 'lucide-react'
+import { useState } from 'react'
 import { useCart } from '../context/CartContext'
+import { useAuth } from '../context/AuthContext'
+import api from '../services/api'
 
 export default function ProductCard({ product, index = 0 }) {
   const { addToCart } = useCart()
-  const imageUrl = product.image_url || `/images/${product.category}/${product.id}.webp`
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [wishlisted, setWishlisted] = useState(false)
+  const imageUrl = product.image_url || `/images/${product.category.toLowerCase()}/${product.id}.webp`
+
+  async function handleAddToCart(e) {
+    e.preventDefault()
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    try {
+      await addToCart(product.id)
+    } catch (err) {
+      console.error('Failed to add to cart:', err)
+    }
+  }
+
+  async function handleToggleWishlist(e) {
+    e.preventDefault()
+    if (!user) {
+      navigate('/login')
+      return
+    }
+    try {
+      await api.post(`/api/wishlist?product_id=${product.id}`)
+      setWishlisted(true)
+    } catch (err) {
+      console.error('Failed to add to wishlist:', err)
+    }
+  }
 
   return (
     <motion.div
@@ -19,7 +52,10 @@ export default function ProductCard({ product, index = 0 }) {
             src={imageUrl}
             alt={product.name}
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-            onError={(e) => { e.target.src = '/placeholder.jpg' }}
+            onError={(e) => {
+              e.currentTarget.onerror = null
+              e.currentTarget.src = '/placeholder.svg'
+            }}
           />
           <div className="absolute top-3 left-3 flex flex-col gap-2">
             {product.is_new && (
@@ -32,14 +68,15 @@ export default function ProductCard({ product, index = 0 }) {
             )}
           </div>
           <button
-            onClick={(e) => { e.preventDefault(); }}
+            onClick={handleToggleWishlist}
+            title="Add to wishlist"
             className="absolute top-3 right-3 p-2.5 bg-white rounded-full shadow-lg opacity-0 group-hover:opacity-100 transition-all duration-300 hover:scale-110"
           >
-            <Heart className="w-4 h-4 text-neutral-600" />
+            <Heart className={`w-4 h-4 ${wishlisted ? 'fill-red-500 text-red-500' : 'text-neutral-600'}`} />
           </button>
           <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0">
             <button
-              onClick={(e) => { e.preventDefault(); addToCart(product.id); }}
+              onClick={handleAddToCart}
               className="w-full py-3 bg-white dark:bg-black text-black dark:text-white text-sm tracking-widest uppercase font-medium flex items-center justify-center gap-2 hover:bg-black hover:text-white transition-colors"
             >
               <ShoppingCart className="w-4 h-4" />Add to Cart
