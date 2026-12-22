@@ -19,10 +19,18 @@ export default function ForgotPassword() {
     setLoading(true)
     try {
       if (method === 'otp') {
-        await forgotPasswordOTP(email)
+        const res = await forgotPasswordOTP(email)
+        if (res?.message?.toLowerCase().includes('linked to google')) {
+          setError(res.message)
+          return
+        }
         navigate('/reset-password-otp', { state: { email } })
       } else {
-        await forgotPassword(email)
+        const res = await forgotPassword(email)
+        if (res?.message?.toLowerCase().includes('linked to google')) {
+          setError(res.message)
+          return
+        }
         setSuccess(true)
       }
     } catch (err) {

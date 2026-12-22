@@ -60,7 +60,8 @@ def root():
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "healthy", "service": "LuxeMart API"}
+    from app.core.email_service import get_email_status
+    return {"status": "healthy", "service": "LuxeMart API", "email": get_email_status()}
 
 
 if __name__ == "__main__":

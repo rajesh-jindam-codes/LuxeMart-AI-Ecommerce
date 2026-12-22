@@ -159,12 +159,14 @@ def forgot_password(
     user = db.query(User).filter(func.lower(User.email) == func.lower(request.email)).first()
 
     if not user:
+        print(f"[AUTH] Password reset link skipped: no user found for {request.email}", flush=True)
         return {"message": "If the email exists, a password reset link will be sent."}
 
     is_oauth = user.is_oauth if user.is_oauth is not None else False
     has_password = user.password_hash is not None and user.password_hash != ""
 
     if is_oauth and not has_password:
+        print(f"[AUTH] Password reset link skipped: {user.email} is a Google OAuth account", flush=True)
         return {"message": "This account is linked to Google. Please sign in with Google."}
 
     token = secrets.token_urlsafe(32)
@@ -220,12 +222,14 @@ def forgot_password_otp(
     user = db.query(User).filter(func.lower(User.email) == func.lower(request.email)).first()
 
     if not user:
+        print(f"[AUTH] Password reset OTP skipped: no user found for {request.email}", flush=True)
         return {"message": "If the email exists, a password reset OTP will be sent."}
 
     is_oauth = user.is_oauth if user.is_oauth is not None else False
     has_password = user.password_hash is not None and user.password_hash != ""
 
     if is_oauth and not has_password:
+        print(f"[AUTH] Password reset OTP skipped: {user.email} is a Google OAuth account", flush=True)
         return {"message": "This account is linked to Google. Please sign in with Google."}
 
     otp = f"{secrets.randbelow(900000) + 100000}"

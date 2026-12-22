@@ -303,6 +303,22 @@ def _is_placeholder(value: Optional[str]) -> bool:
     return lower.startswith("your-") or lower.startswith("your_")
 
 
+def get_email_status() -> dict:
+    """Return non-sensitive email configuration status for health checks."""
+    brevo_key = BREVO_API_KEY or os.getenv("BREVO_API_KEY", "")
+    from_email = FROM_EMAIL or SMTP_USER or ""
+    if not _is_placeholder(brevo_key):
+        mode = "brevo"
+    elif not _is_placeholder(SMTP_USER) and not _is_placeholder(SMTP_PASSWORD):
+        mode = "smtp"
+    else:
+        mode = "unconfigured"
+    return {
+        "mode": mode,
+        "from_email_configured": not _is_placeholder(from_email),
+    }
+
+
 def _send_via_brevo_sync(
     to_email: str,
     subject: str,
