@@ -1,5 +1,9 @@
+import asyncio
+import json
 import os
 import time
+import urllib.error
+import urllib.request
 from jinja2 import Template
 from typing import Optional, List
 import aiosmtplib
@@ -12,6 +16,7 @@ SMTP_HOST = settings.SMTP_HOST or "smtp.gmail.com"
 SMTP_PORT = settings.SMTP_PORT or 587
 SMTP_USER = settings.SMTP_USER or ""
 SMTP_PASSWORD = settings.SMTP_PASSWORD or ""
+BREVO_API_KEY = settings.BREVO_API_KEY or os.getenv("BREVO_API_KEY", "")
 FROM_EMAIL = settings.FROM_EMAIL or SMTP_USER
 FROM_NAME = settings.FROM_NAME or "LuxeMart"
 FRONTEND_URL = (settings.FRONTEND_URL or os.getenv("FRONTEND_URL", "http://localhost:5173")).rstrip("/")
@@ -298,16 +303,68 @@ def _is_placeholder(value: Optional[str]) -> bool:
     return lower.startswith("your-") or lower.startswith("your_")
 
 
+def _send_via_brevo_sync(
+    to_email: str,
+    subject: str,
+    html_content: str,
+    text_content: Optional[str] = None,
+) -> tuple[bool, str]:
+    """Send an email through Brevo's HTTPS API (port 443 — works on Render free tier)."""
+    sender_email = (FROM_EMAIL or SMTP_USER).strip()
+    if _is_placeholder(sender_email):
+        return False, "FROM_EMAIL is not configured"
+
+    payload = {
+        "sender": {"name": FROM_NAME, "email": sender_email},
+        "to": [{"email": to_email}],
+        "subject": subject,
+        "htmlContent": html_content,
+        "textContent": text_content or "Please enable HTML viewing to see this email.",
+    }
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": BREVO_API_KEY.strip(),
+            "content-type": "application/json",
+            "user-agent": "LuxeMart-API/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return 200 <= resp.status < 300, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")[:300]
+        return False, f"HTTP {e.code}: {body}"
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
 async def send_email(
     to_email: str,
     subject: str,
     html_content: str,
     text_content: Optional[str] = None,
 ) -> bool:
-    """Send an email using SMTP."""
+    """Send an email via Brevo HTTPS API (preferred on Render) or fallback to SMTP."""
+    started = time.perf_counter()
+
+    if not _is_placeholder(BREVO_API_KEY):
+        ok, detail = await asyncio.to_thread(
+            _send_via_brevo_sync, to_email, subject, html_content, text_content
+        )
+        elapsed = time.perf_counter() - started
+        if ok:
+            print(f"[EMAIL] Sent via Brevo to {to_email} in {elapsed:.2f}s ({detail}): {subject}", flush=True)
+            return True
+        print(f"[EMAIL] Failed via Brevo to {to_email} after {elapsed:.2f}s: {detail}", flush=True)
+        return False
+
     if _is_placeholder(SMTP_USER) or _is_placeholder(SMTP_PASSWORD):
         print(
-            f"[EMAIL] SMTP not configured (set real SMTP_USER/SMTP_PASSWORD in backend/.env). Would send to {to_email}: {subject}",
+            f"[EMAIL] Email not configured (set BREVO_API_KEY for Render, or SMTP_USER/SMTP_PASSWORD locally). Would send to {to_email}: {subject}",
             flush=True,
         )
         return False
@@ -322,7 +379,6 @@ async def send_email(
     msg.set_content(text_content or "Please enable HTML viewing to see this email.")
     msg.add_alternative(html_content, subtype="html")
 
-    started = time.perf_counter()
     use_ssl = SMTP_PORT == 465
     try:
         await aiosmtplib.send(
@@ -336,11 +392,11 @@ async def send_email(
             timeout=20,
         )
         elapsed = time.perf_counter() - started
-        print(f"[EMAIL] Sent to {to_email} in {elapsed:.2f}s: {subject}", flush=True)
+        print(f"[EMAIL] Sent via SMTP to {to_email} in {elapsed:.2f}s: {subject}", flush=True)
         return True
     except Exception as e:
         elapsed = time.perf_counter() - started
-        print(f"[EMAIL] Failed to send to {to_email} after {elapsed:.2f}s: {type(e).__name__}: {e}", flush=True)
+        print(f"[EMAIL] Failed via SMTP to {to_email} after {elapsed:.2f}s: {type(e).__name__}: {e}", flush=True)
         return False
 
 

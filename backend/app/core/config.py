@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     SMTP_PORT: Optional[int] = None
     SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
+    BREVO_API_KEY: Optional[str] = None
     FROM_EMAIL: Optional[str] = None
     FROM_NAME: str = "LuxeMart"
     
