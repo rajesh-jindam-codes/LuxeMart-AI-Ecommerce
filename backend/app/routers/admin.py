@@ -8,6 +8,7 @@ from app.routers.auth import get_current_user
 from app.models.models import User, Product, Order, OrderItem
 from app.schemas.schemas import ProductCreate, ProductResponse, OrderResponse, OrderStatusUpdate, AnalyticsResponse, ProductListResponse
 from app.core.email_service import send_order_status_update
+from app.routers.products import invalidate_products_cache
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
@@ -113,6 +114,7 @@ def create_product(
     db.add(product)
     db.commit()
     db.refresh(product)
+    invalidate_products_cache()
     return product
 
 
@@ -132,6 +134,7 @@ def update_product(
     
     db.commit()
     db.refresh(product)
+    invalidate_products_cache()
     return product
 
 
@@ -152,6 +155,7 @@ def delete_product(
         )
     db.delete(product)
     db.commit()
+    invalidate_products_cache()
 
 
 @router.post("/coupons", status_code=status.HTTP_201_CREATED)

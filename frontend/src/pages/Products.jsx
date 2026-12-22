@@ -1,43 +1,67 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Filter, Grid, List, SlidersHorizontal } from 'lucide-react'
+import { Grid, List, SlidersHorizontal } from 'lucide-react'
 import ProductCard from '../components/ProductCard'
 import api from '../services/api'
+import { readCache, writeCache } from '../services/productCache'
 
 export default function Products() {
   const { category } = useParams()
   const [searchParams] = useSearchParams()
-  const [products, setProducts] = useState([])
-  const [loading, setLoading] = useState(true)
+  const search = searchParams.get('search') || ''
+  const featured = searchParams.get('featured') === 'true'
+  const cacheKey = `products:${(category || 'all').toLowerCase()}:${search.toLowerCase()}:${featured ? '1' : '0'}`
+
+  const [products, setProducts] = useState(() => readCache(cacheKey) || [])
+  const [loading, setLoading] = useState(() => !(readCache(cacheKey)?.length))
   const [view, setView] = useState('grid')
   const [sortBy, setSortBy] = useState('newest')
-  const search = searchParams.get('search') || ''
 
   useEffect(() => {
-    fetchProducts()
-  }, [category, search, sortBy])
-
-  async function fetchProducts() {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams()
-      if (category) params.set('category', category)
-      if (search) params.set('search', search)
-      const response = await api.get(`/api/products?${params.toString()}`)
-      let data = [...(response.data || [])]
-      if (sortBy === 'price-low') data.sort((a, b) => a.price - b.price)
-      else if (sortBy === 'price-high') data.sort((a, b) => b.price - a.price)
-      else if (sortBy === 'rating') data.sort((a, b) => b.rating - a.rating)
-      setProducts(data)
-    } catch (error) {
-      console.error('Failed to fetch products:', error)
-    } finally {
+    const cached = readCache(cacheKey)
+    if (cached && cached.length > 0) {
+      setProducts(cached)
       setLoading(false)
+    } else {
+      setLoading(true)
     }
-  }
 
-  const categoryName = category ? category.charAt(0).toUpperCase() + category.slice(1) : 'All Products'
+    let cancelled = false
+    async function fetchProducts() {
+      try {
+        const params = new URLSearchParams()
+        if (category) params.set('category', category)
+        if (search) params.set('search', search)
+        if (featured) params.set('featured', 'true')
+        const query = params.toString()
+        const response = await api.get(query ? `/api/products?${query}` : '/api/products')
+        if (cancelled) return
+        const data = response.data || []
+        setProducts(data)
+        writeCache(cacheKey, data)
+      } catch (error) {
+        console.error('Failed to fetch products:', error)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    fetchProducts()
+    return () => {
+      cancelled = true
+    }
+  }, [cacheKey, category, search, featured])
+
+  const sortedProducts = useMemo(() => {
+    const list = [...products]
+    if (sortBy === 'price-low') list.sort((a, b) => a.price - b.price)
+    else if (sortBy === 'price-high') list.sort((a, b) => b.price - a.price)
+    else if (sortBy === 'rating') list.sort((a, b) => b.rating - a.rating)
+    return list
+  }, [products, sortBy])
+
+  const categoryName = category ? category.charAt(0).toUpperCase() + category.slice(1) : featured ? 'Featured Products' : 'All Products'
   const pageTitle = search ? `Search: "${search}"` : categoryName
 
   return (
@@ -45,7 +69,7 @@ export default function Products() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-2xl md:text-3xl font-heading font-bold">{pageTitle}</h1>
-          <p className="text-neutral-500 mt-1">{products.length} products found</p>
+          <p className="text-neutral-500 mt-1">{sortedProducts.length} products found</p>
         </div>
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
@@ -70,13 +94,13 @@ export default function Products() {
             <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.05 }} className="skeleton h-80 rounded-2xl" />
           ))}
         </div>
-      ) : products.length === 0 ? (
+      ) : sortedProducts.length === 0 ? (
         <div className="text-center py-20">
           <p className="text-xl text-neutral-500">No products found</p>
         </div>
       ) : (
         <div className={`grid gap-6 ${view === 'grid' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1'}`}>
-          {products.map((product, i) => (
+          {sortedProducts.map((product, i) => (
             <ProductCard key={product.id} product={product} index={i} />
           ))}
         </div>

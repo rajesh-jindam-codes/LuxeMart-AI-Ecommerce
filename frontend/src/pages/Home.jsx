@@ -4,6 +4,7 @@ import { motion } from 'framer-motion'
 import { ArrowRight, ChevronLeft, ChevronRight, Truck, RefreshCcw, ShieldCheck } from 'lucide-react'
 import ProductCard from '../components/ProductCard'
 import api from '../services/api'
+import { readCache, writeCache } from '../services/productCache'
 
 const slideshow = [
   { id: 1, title: 'Summer Collection', subtitle: 'Up to 40% Off', image: 'https://images.unsplash.com/photo-1558171813-4c088753af8f?w=1200', cta: 'Shop Now', link: '/products?featured=true' },
@@ -19,10 +20,8 @@ const categories = [
 
 export default function Home() {
   const [currentSlide, setCurrentSlide] = useState(0)
-  const [featured, setFeatured] = useState([])
-  const [newProducts, setNewProducts] = useState([])
-  const [recommendations, setRecommendations] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [featured, setFeatured] = useState(() => readCache('featured') || [])
+  const [loading, setLoading] = useState(() => !(readCache('featured')?.length))
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -36,14 +35,10 @@ export default function Home() {
 
   async function fetchData() {
     try {
-      const [featuredRes, newRes, recRes] = await Promise.all([
-        api.get('/api/products/featured'),
-        api.get('/api/products/new'),
-        api.get('/api/products/recommendations'),
-      ])
-      setFeatured(featuredRes.data || [])
-      setNewProducts(newRes.data || [])
-      setRecommendations(recRes.data || [])
+      const res = await api.get('/api/products/featured')
+      const data = res.data || []
+      setFeatured(data)
+      writeCache('featured', data)
     } catch (error) {
       console.error('Failed to fetch products:', error)
     } finally {
@@ -51,7 +46,7 @@ export default function Home() {
     }
   }
 
-  const defaultProducts = recommendations.length > 0 ? recommendations : featured.length > 0 ? featured : newProducts
+  const defaultProducts = featured
 
   return (
     <div>

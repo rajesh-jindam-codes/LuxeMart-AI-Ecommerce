@@ -9,6 +9,7 @@ from app.routers.auth import get_current_user
 from app.models.models import User, Product, CartItem, Order, OrderItem, Coupon
 from app.schemas.schemas import OrderCreate, OrderResponse
 from app.core.email_service import send_order_confirmation, send_new_order_notification, send_order_status_update
+from app.routers.products import invalidate_products_cache
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -119,6 +120,7 @@ def create_order(
 
     db.commit()
     db.refresh(order)
+    invalidate_products_cache()
 
     order_date = (order.created_at or datetime.utcnow()).strftime("%Y-%m-%d %H:%M")
 
@@ -199,6 +201,7 @@ def cancel_order(
     
     db.commit()
     db.refresh(order)
+    invalidate_products_cache()
     
     background_tasks.add_task(send_order_status_update,
         customer_email=str(current_user.email),
@@ -269,6 +272,7 @@ def buy_now(
     
     db.commit()
     db.refresh(order)
+    invalidate_products_cache()
     
     item_data = {
         "name": product.name,

@@ -1,6 +1,7 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.db.seed_db import seed_sample_products
@@ -14,6 +15,8 @@ app = FastAPI(
     description="AI-Powered E-Commerce Platform API",
     version="1.0.0",
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 allowed_origins = [
     "http://localhost:5173",
