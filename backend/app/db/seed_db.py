@@ -45,6 +45,55 @@ USERS = [
 ]
 
 
+def seed_sample_products() -> int:
+    """Seed the 22 sample products into the configured database (SQLite or PostgreSQL) if empty."""
+    from app.core.database import SessionLocal
+    from app.models.models import Product
+
+    db = SessionLocal()
+    try:
+        if db.query(Product).count() > 0:
+            return 0
+        objects = [
+            Product(
+                name=name,
+                description=description,
+                price=price,
+                original_price=original_price,
+                category=category,
+                image_url=image_url,
+                stock=stock,
+                rating=rating,
+                review_count=review_count,
+                is_featured=is_featured,
+                is_new=is_new,
+            )
+            for (
+                name,
+                description,
+                price,
+                original_price,
+                category,
+                image_url,
+                stock,
+                rating,
+                review_count,
+                is_featured,
+                is_new,
+            ) in PRODUCTS
+        ]
+        db.add_all(objects)
+        db.commit()
+        print(f"[seed] Inserted {len(objects)} sample products", flush=True)
+        return len(objects)
+    except Exception as e:
+        db.rollback()
+        print(f"[seed] Skipped product seeding: {e}", flush=True)
+        return 0
+    finally:
+        db.close()
+
+
 def main():
     from app.core.database import Base, engine
     import app.models.models  # noqa: F401

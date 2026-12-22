@@ -3,9 +3,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import Base, engine
+from app.db.seed_db import seed_sample_products
 from app.routers import auth, products, cart, wishlist, orders, admin, addresses, coupons, payments, ai
 
 Base.metadata.create_all(bind=engine)
+seed_sample_products()
 
 app = FastAPI(
     title="LuxeMart API",
